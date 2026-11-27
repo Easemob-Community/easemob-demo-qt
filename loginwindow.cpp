@@ -124,6 +124,10 @@ QCheckBox#agreeCheck::indicator:checked {
 // 等工具互操作时出问题。
 const char kAppKeySetting[] = "loginAppKey";
 
+// 演示用默认账号密码（便于本地调试，仍可手动修改）。
+const char kDefaultUsername[] = "wf1";
+const char kDefaultPassword[] = "1";
+
 QPixmap renderSvg(const QString &resourcePath, qreal height, qreal devicePixelRatio,
                   bool forceWhite = false)
 {
@@ -198,6 +202,10 @@ LoginWindow::LoginWindow(EmClientManager *client, QWidget *parent)
     root->addSpacing(32);
 
     loadSavedAppKey();
+
+    // 演示默认账号密码，便于直接点「立即登录」调试。
+    m_usernameEdit->setText(QString::fromUtf8(kDefaultUsername));
+    m_passwordEdit->setText(QString::fromUtf8(kDefaultPassword));
 
     connect(m_client, &EmClientManager::loginFinished, this, &LoginWindow::onLoginFinished);
 }
@@ -388,7 +396,9 @@ void LoginWindow::prepareForRelogin()
     m_done = false;
     setBusy(false);
     m_loginError->hide();
-    m_passwordEdit->clear();
+    // 退出登录后回到默认演示账号。
+    m_usernameEdit->setText(QString::fromUtf8(kDefaultUsername));
+    m_passwordEdit->setText(QString::fromUtf8(kDefaultPassword));
     loadSavedAppKey();
     m_infoLabel->setText(QStringLiteral("已退出登录"));
     m_infoLabel->show();

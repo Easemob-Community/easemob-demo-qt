@@ -67,7 +67,17 @@ qt_add_executable(easemob-demo-qt
     loginwindow.h
     mainwindow.cpp
     mainwindow.h
-    mainwindow.ui
+    conversationpanel.cpp
+    conversationpanel.h
+    chatpanel.cpp
+    chatpanel.h
+    composerwidget.cpp
+    composerwidget.h
+    contactspanel.cpp
+    contactspanel.h
+    uihelpers.cpp
+    uihelpers.h
+    appstyle.h
     emclientmanager.cpp
     emclientmanager.h
 )
@@ -82,6 +92,23 @@ qt_add_resources(easemob-demo-qt "login_assets"
         resources/login/title.svg
         resources/login/hero.png
         resources/login/check.svg
+)
+
+# 主界面导航与状态图标（黑色描边 SVG，运行时按选中态重新着色）。
+qt_add_resources(easemob-demo-qt "ui_icons"
+    PREFIX "/icons"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}"
+    FILES
+        resources/icons/chat.svg
+        resources/icons/contacts.svg
+        resources/icons/settings.svg
+        resources/icons/logout.svg
+        resources/icons/empty_chat.svg
+        resources/icons/emoji.svg
+        resources/icons/image.svg
+        resources/icons/video.svg
+        resources/icons/file.svg
+        resources/icons/mic.svg
 )
 
 target_compile_features(easemob-demo-qt PRIVATE cxx_std_17)
@@ -113,6 +140,22 @@ if(APPLE AND EMCLIENT_SDK_ROOT)
             COMMENT "Bundling EMClient runtime libraries into the app bundle"
             VERBATIM)
     endif()
+endif()
+
+# macOS 的「文件与文件夹」隐私授权（TCC）按应用代码签名识别。CMake 默认给
+# arm64 打的是 ad-hoc 签名，每次构建签名都会变化，系统会把它当成新应用，
+# 导致「允许访问下载文件夹」等授权失效、反复弹窗。
+# 设置 MACOS_CODE_SIGN_IDENTITY（例如 "Developer ID Application: xxx" 或钥匙串
+# 里自签名证书的名称）后，构建结束会用它重新签名，授权即可跨构建保留：
+#   cmake -S . -B build -DMACOS_CODE_SIGN_IDENTITY="Easemob Dev"
+set(MACOS_CODE_SIGN_IDENTITY "" CACHE STRING
+    "macOS 代码签名标识；留空则使用 CMake 默认的 ad-hoc 签名（每次构建会重置系统授权）")
+if(APPLE AND MACOS_CODE_SIGN_IDENTITY)
+    add_custom_command(TARGET easemob-demo-qt POST_BUILD
+        COMMAND codesign --force --deep --sign "${MACOS_CODE_SIGN_IDENTITY}"
+                "$<TARGET_BUNDLE_DIR:easemob-demo-qt>"
+        COMMENT "Signing app bundle with: ${MACOS_CODE_SIGN_IDENTITY}"
+        VERBATIM)
 endif()
 
 install(TARGETS easemob-demo-qt
