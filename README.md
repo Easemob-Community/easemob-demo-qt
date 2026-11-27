@@ -1,16 +1,41 @@
 # EMClient Qt Demo（环信桌面 C++ SDK 集成示例）
 
 Qt 6 Widgets 桌面应用，集成环信 EMClient Desktop C++ SDK（macOS arm64）。
-示例完成：SDK 初始化、密码/Token 登录、退出登录、连接状态、单聊文本收发。
+界面模仿 [easemob-demo-vue3](https://github.com/Easemob-Community/easemob-demo-vue3) Web 版风格。
+
+当前已实现：
+
+- **登录页**（[loginwindow.cpp](loginwindow.cpp)）：深蓝紫渐变背景 + 右上紫色光晕、
+  白色 Logo、左侧主视觉插画、右侧玻璃拟态卡片（圆角、shimmer 线、渐变标题）。
+  表单为 App Key + 用户名 + 密码，服务条款勾选校验。Web 版的手机号 + 短信验证码依赖
+  其自有后端，桌面 SDK 无此能力，故按 SDK 能力改为用户名密码体系。
+  **App Key 由客户输入并持久化到本地**（QSettings，macOS 为
+  `~/Library/Preferences/com.easemob.easemob-demo-qt.plist`，启动时打印该路径），
+  下次启动或退出登录回到登录页时自动回显；后续登录均使用本地保存的 App Key。
+- **聊天调试页**（[mainwindow.cpp](mainwindow.cpp)）：登录成功后进入，保留初始化/登录
+  调试区与单聊文本收发，后续将按 Web 版聊天页重做。
 
 ## 目录
 
 | 文件 | 作用 |
 | --- | --- |
 | [CMakeLists.txt](CMakeLists.txt) | Qt + SDK 的构建配置，SDK 私有库打包进 .app |
-| [emclientmanager.h](emclientmanager.h) / [emclientmanager.cpp](emclientmanager.cpp) | SDK 的 Qt 封装：在 GUI 线程派发回调，暴露 Qt 信号 |
-| [mainwindow.cpp](mainwindow.cpp) | 界面逻辑与交互 |
-| [mainwindow.ui](mainwindow.ui) | 界面布局 |
+| [emclientmanager.h](emclientmanager.h) / [emclientmanager.cpp](emclientmanager.cpp) | SDK 的 Qt 封装：在 GUI 线程派发回调，暴露 Qt 信号；登录页流程自动按用户名派生数据目录并完成初始化 |
+| [loginwindow.h](loginwindow.h) / [loginwindow.cpp](loginwindow.cpp) | 登录页（仿 Web 版样式），App Key 本地持久化 |
+| [mainwindow.cpp](mainwindow.cpp) / [mainwindow.ui](mainwindow.ui) | 聊天调试页 |
+| [resources/login/](resources/login/) | 从 Web 版仓库复用的 Logo / 标题 SVG 与主视觉插画 |
+
+## 页面流转
+
+`main.cpp` 启动 `LoginWindow`；登录成功后创建并显示 `MainWindow`，隐藏登录页；
+退出登录关闭 `MainWindow` 并回到登录页（`prepareForRelogin()` 回显本地保存的 App Key）。
+`EmClientManager` 为两者共享：登录页调用 `loginWithPassword()` 时会先用
+`~/Library/Application Support/com.easemob.qt.easemob-demo-qt/<用户名>` 作为数据目录
+自动完成 SDK 初始化（设备 ID 留空，由 SDK 生成保存），再执行登录。
+注意：SDK 的 `Client` 是进程内单例且 `close()` 不可逆，因此 App Key 在首次初始化后
+即被绑定，更换 App Key 需要重启应用（界面会给出提示）。
+
+调试截图：`EM_SHOT=/tmp/shot.png ./easemob-demo-qt` 会把登录页渲染保存为 PNG 后退出。
 
 ## SDK 位置
 
@@ -35,12 +60,10 @@ open build/easemob-demo-qt.app
 
 也可以直接用 Qt Creator 打开 `CMakeLists.txt`（Kit 选择 Qt 6.12.1 macOS）。
 
-运行后 App Key 已预填为 `easemob-demo#support`（可用环境变量 `EMCLIENT_APP_KEY` 覆盖），
-设备 ID 留空，由 SDK 首次启动时生成并保存在数据目录中。点「初始化」，再登录即可收发单聊文本。
-数据目录每个账号要独立，否则 SDK 会报 `client in use`。
-
-已验证：用该 App Key 调用 `initialize()` 与 `check_dns_servers()` 均成功返回（服务器下发
-`im-api-wechat.easemob.com` 等地址）。
+启动后直接进入登录页：在第一个输入框填写自己的 App Key（形如 `yourorg#yourapp`，
+也可用环境变量 `EMCLIENT_APP_KEY` 预填），再输入用户名密码登录。App Key 会在点击登录时
+保存到本地设置文件，下次启动或退出登录后自动回显；数据目录按用户名自动派生，
+设备 ID 留空由 SDK 生成保存。
 
 ## 编译器的版本限制（重要）
 

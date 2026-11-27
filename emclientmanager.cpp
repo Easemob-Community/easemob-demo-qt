@@ -13,7 +13,7 @@
 
 namespace {
 
-// The SDK exchanges UTF-8 std::string; Qt's std::string conversions are UTF-8 too.
+// SDK 交换的是 UTF-8 的 std::string；Qt 的 std::string 转换同样使用 UTF-8。
 QString toQt(const std::string &value)
 {
     return QString::fromStdString(value);
@@ -89,11 +89,11 @@ QString summarizeBody(const emclient::Message &message)
         message.body);
 }
 
-} // namespace
+} // 匿名命名空间结束
 
-// Receives SDK events. With Client::set_callback_executor installed, every
-// override runs on the Qt thread that owns EmClientManager, so emitting the
-// manager's signals here is a direct (same-thread) signal emission.
+// 接收 SDK 事件。由于安装了 Client::set_callback_executor，这里的每个重写
+// 函数都运行在拥有 EmClientManager 的 Qt 线程上，因此在此处发射管理器的
+// 信号属于直接的（同线程）信号发射。
 class EmClientManager::Listener final : public emclient::ConnectionListener,
                                         public emclient::ChatListener
 {
@@ -115,7 +115,7 @@ public:
 
     void on_logout(const emclient::Error &error) override
     {
-        // Delivered when the server (not this client) ends the session.
+        // 服务器（而非本客户端）结束会话时收到此回调。
         m_owner->m_loggedIn = false;
         emit m_owner->sessionEnded(formatError(error));
     }
@@ -150,8 +150,8 @@ EmClientManager::EmClientManager(QObject *parent)
     m_listener = std::make_unique<Listener>(this);
 
     auto &client = emclient::Client::instance();
-    // Route listener events and operation callbacks onto this object's thread
-    // (the GUI thread) instead of the SDK's private callback thread.
+    // 把监听器事件和操作回调路由到本对象所在线程（GUI 线程），
+    // 而不是 SDK 内部的回调线程。
     client.set_callback_executor([this](std::function<void()> task) {
         QMetaObject::invokeMethod(this, std::move(task), Qt::QueuedConnection);
     });
@@ -172,6 +172,7 @@ void EmClientManager::initialize(const QString &appKey, const QString &dataDir,
                                  const QString &deviceId)
 {
     m_initializeCalled = true;
+    m_initializedAppKey = appKey;
 
     emclient::Config config;
     config.app_key = toSdk(appKey);
@@ -215,6 +216,69 @@ void EmClientManager::sendText(const QString &recipient, const QString &text)
         [this, recipient](emclient::Error error, emclient::Message sent) {
             emit textSent(recipient, toQt(sent.id), formatError(error));
         });
+}
+
+QString EmClientManager::dataRoot()
+{
+    return QString::fromStdString(
+        emclient::default_data_directory("com.easemob.qt.easemob-demo-qt"));
+}
+
+void EmClientManager::ensureInitialized(const QString &appKey, const QString &userKey,
+                                        std::function<void(const QString &)> next)
+{
+    if (m_initialized) {
+        // SDK 客户端是进程级单例，且 close() 不可逆，因此初始化后 App Key
+        // 即被固定；更换 App Key 需要重启应用。
+        if (!m_initializedAppKey.isEmpty() && m_initializedAppKey != appKey) {
+            next(QStringLiteral("App Key 已绑定为 %1，更换 App Key 请重启应用")
+                     .arg(m_initializedAppKey));
+            return;
+        }
+        next(QString());
+        return;
+    }
+    const QString root = dataRoot();
+    if (root.isEmpty()) {
+        next(QStringLiteral("无法获取应用数据目录"));
+        return;
+    }
+    initialize(appKey, root + QLatin1Char('/') + userKey);
+
+    // 将后续操作串接到一次性的 initialized 结果上。
+    auto conn = std::make_shared<QMetaObject::Connection>();
+    *conn = connect(this, &EmClientManager::initialized, this,
+                    [conn, next = std::move(next)](const QString &error) mutable {
+                        QObject::disconnect(*conn);
+                        next(error);
+                    });
+}
+
+void EmClientManager::loginWithPassword(const QString &appKey, const QString &username,
+                                        const QString &password)
+{
+    ensureInitialized(appKey, username, [this, username, password](const QString &error) {
+        if (!error.isEmpty()) {
+            emit loginFinished(false, error);
+            return;
+        }
+        login(username, password, false);
+    });
+}
+
+void EmClientManager::createAccount(const QString &appKey, const QString &username,
+                                    const QString &password)
+{
+    ensureInitialized(appKey, username, [this, username, password](const QString &error) {
+        if (!error.isEmpty()) {
+            emit accountCreated(false, error);
+            return;
+        }
+        emclient::Client::instance().create_account(
+            toSdk(username), toSdk(password), [this](emclient::Error result) {
+                emit accountCreated(!result, formatError(result));
+            });
+    });
 }
 
 void EmClientManager::close()

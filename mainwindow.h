@@ -16,7 +16,8 @@ class MainWindow : public QMainWindow
     Q_OBJECT
 
 public:
-    explicit MainWindow(QWidget *parent = nullptr);
+    // 管理器由调用方持有（它与登录窗口共享同一个实例）。
+    explicit MainWindow(EmClientManager *client, QWidget *parent = nullptr);
     ~MainWindow() override;
 
 private slots:

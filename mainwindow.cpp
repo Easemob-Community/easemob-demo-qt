@@ -36,26 +36,25 @@ QString connectionStateLabel(int state)
     return QStringLiteral("未知状态");
 }
 
-} // namespace
+} // 匿名命名空间结束
 
-MainWindow::MainWindow(QWidget *parent)
+MainWindow::MainWindow(EmClientManager *client, QWidget *parent)
     : QMainWindow(parent)
     , ui(new Ui::MainWindow)
-    , m_client(new EmClientManager(this))
+    , m_client(client)
 {
     ui->setupUi(this);
 
-    // Demo app key; EMCLIENT_APP_KEY overrides it. Device ID is deliberately
-    // left empty so the SDK generates one and persists it in the data directory.
-    QString appKey = QStringLiteral("easemob-demo#support");
+    // 演示用 App Key；EMCLIENT_APP_KEY 环境变量可覆盖它。Device ID 特意留空，
+    // 由 SDK 自动生成并持久化到数据目录。
+    QString appKey = QStringLiteral("");
     if (const QString fromEnv = qEnvironmentVariable("EMCLIENT_APP_KEY"); !fromEnv.isEmpty())
         appKey = fromEnv;
     ui->appKeyEdit->setText(appKey);
 
-    QString dataDirectory = QString::fromStdString(
-        emclient::default_data_directory("com.easemob.qt.easemob-demo-qt"));
-    if (!dataDirectory.isEmpty())
-        ui->dataDirEdit->setText(dataDirectory + QStringLiteral("/default"));
+    const QString root = EmClientManager::dataRoot();
+    if (!root.isEmpty())
+        ui->dataDirEdit->setText(root + QStringLiteral("/default"));
 
     connect(ui->initializeButton, &QPushButton::clicked, this, &MainWindow::onInitializeClicked);
     connect(ui->loginButton, &QPushButton::clicked, this, &MainWindow::onLoginClicked);
@@ -78,9 +77,9 @@ MainWindow::MainWindow(QWidget *parent)
 
 MainWindow::~MainWindow()
 {
-    // Blocking SDK shutdown (may wait for a Core network timeout). Done before
-    // the widgets go away so late callbacks never touch a half-destroyed UI.
-    m_client->close();
+    // 这里不关闭 SDK 客户端：close() 对整个进程是不可逆的，而本窗口在退出
+    // 登录时会被销毁，用户可能还会重新登录。最终的 close 由
+    // EmClientManager 的析构函数在应用退出时执行。
     delete ui;
 }
 
@@ -217,7 +216,7 @@ void MainWindow::onTextSent(const QString &recipient, const QString &messageId, 
         appendLog(QStringLiteral("发送到 %1 失败：%2").arg(recipient, error));
         return;
     }
-    // Success only means Core finished sending, not that the peer received it.
+    // 成功仅表示 Core 层完成了发送，并不代表对方已收到。
     appendLog(QStringLiteral("已发送到 %1（消息 ID：%2）").arg(recipient, messageId));
 }
 
