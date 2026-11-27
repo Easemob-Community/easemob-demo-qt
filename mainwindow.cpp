@@ -45,8 +45,12 @@ MainWindow::MainWindow(QWidget *parent)
 {
     ui->setupUi(this);
 
-    if (const QString appKey = qEnvironmentVariable("EMCLIENT_APP_KEY"); !appKey.isEmpty())
-        ui->appKeyEdit->setText(appKey);
+    // Demo app key; EMCLIENT_APP_KEY overrides it. Device ID is deliberately
+    // left empty so the SDK generates one and persists it in the data directory.
+    QString appKey = QStringLiteral("easemob-demo#support");
+    if (const QString fromEnv = qEnvironmentVariable("EMCLIENT_APP_KEY"); !fromEnv.isEmpty())
+        appKey = fromEnv;
+    ui->appKeyEdit->setText(appKey);
 
     QString dataDirectory = QString::fromStdString(
         emclient::default_data_directory("com.easemob.qt.easemob-demo-qt"));

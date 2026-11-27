@@ -35,9 +35,12 @@ open build/easemob-demo-qt.app
 
 也可以直接用 Qt Creator 打开 `CMakeLists.txt`（Kit 选择 Qt 6.12.1 macOS）。
 
-运行后填写 App Key（形如 `org#app`）、数据目录、可选设备 ID，点「初始化」，再登录即可收发单聊文本。
-数据目录每个账号要独立，否则 SDK 会报 `client in use`。也可用环境变量预填 App Key：
-`EMCLIENT_APP_KEY=org#app open build/easemob-demo-qt.app`。
+运行后 App Key 已预填为 `easemob-demo#support`（可用环境变量 `EMCLIENT_APP_KEY` 覆盖），
+设备 ID 留空，由 SDK 首次启动时生成并保存在数据目录中。点「初始化」，再登录即可收发单聊文本。
+数据目录每个账号要独立，否则 SDK 会报 `client in use`。
+
+已验证：用该 App Key 调用 `initialize()` 与 `check_dns_servers()` 均成功返回（服务器下发
+`im-api-wechat.easemob.com` 等地址）。
 
 ## 编译器的版本限制（重要）
 
