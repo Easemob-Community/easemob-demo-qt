@@ -6,6 +6,7 @@
 #include <QAction>
 #include <QClipboard>
 #include <QDateTime>
+#include <QDebug>
 #include <QDesktopServices>
 #include <QFileInfo>
 #include <QFontMetrics>
@@ -239,26 +240,34 @@ void ChatPanel::appendMessage(const ChatMessage &message)
     m_messageList->setItemWidget(item, row);
     m_messageList->scrollToBottom();
 
-    // 收到的附件消息若还没有可用的本地文件（路径为空或文件已被删除），
-    // 或图片只有缩略图，请外部发起下载。
+    // 收到的附件消息若还没有可用的本地文件（路径为空或文件已被删除）：
+    // - 图片/视频：自动下载缩略图展示；原图等用户点击时再判断、下载。
+    // - 语音/文件：没有缩略图，自动下载完整文件。
     if (!message.outgoing && !message.id.isEmpty()
-        && (!hasUsableLocalFile(message.localPath)
-            || (message.kind == QLatin1String("image") && message.localIsThumbnail))
         && (message.kind == QLatin1String("image") || message.kind == QLatin1String("video")
             || message.kind == QLatin1String("voice") || message.kind == QLatin1String("file"))) {
-        // 图片只自动请求一次原图，失败后不自动重试（避免「刷新→失败→刷新」死循环）；
-        // 用户可点击占位卡片手动重试。
-        if (message.kind == QLatin1String("image")) {
+        if (hasUsableLocalFile(message.localPath))
+            return;
+        qInfo("[attachment] 本地文件不存在 id=%s kind=%s localPath=%s",
+              qUtf8Printable(message.id), qUtf8Printable(message.kind),
+              qUtf8Printable(message.localPath.isEmpty()
+                                 ? QStringLiteral("(空)")
+                                 : message.localPath));
+        // 图片/视频每条消息只自动请求一次，失败后可点击占位卡片重试；
+        // 避免「刷新 → 失败 → 刷新」死循环。
+        if (message.kind == QLatin1String("image") || message.kind == QLatin1String("video")) {
             if (m_originalsRequested.contains(message.id)
-                || m_failedDownloads.contains(message.id)
-                || m_completedDownloads.contains(message.id)) {
+                || m_failedDownloads.contains(message.id)) {
                 return;
             }
             m_originalsRequested.insert(message.id);
+            // GIF 的缩略图是静态图，无法播放动画，直接下载原图展示；
+            // 其余图片/视频先下缩略图，原图等用户点击时再下。
+            const bool thumbnail = !message.isGif;
+            emit attachmentDownloadRequested(message.id, thumbnail, message.kind);
+            return;
         }
-        // 视频只取缩略图；其余类型下载完整文件。
-        const bool thumbnail = message.kind == QLatin1String("video");
-        emit attachmentDownloadRequested(message.id, thumbnail, message.kind);
+        emit attachmentDownloadRequested(message.id, /*thumbnail=*/false, message.kind);
     }
 }
 
@@ -274,14 +283,11 @@ void ChatPanel::setTypingVisible(bool visible)
 
 void ChatPanel::onAttachmentDownloadFinished(const QString &messageId, bool ok)
 {
-    if (ok) {
-        // 成功：允许展示已有的缩略图或原图（原图未写入时也能先看缩略图）。
-        m_completedDownloads.insert(messageId);
+    // 成功：清掉失败标记；失败：占位卡片显示「点击重试」。
+    if (ok)
         m_failedDownloads.remove(messageId);
-    } else {
-        // 失败：允许回退显示已有缩略图。
+    else
         m_failedDownloads.insert(messageId);
-    }
 }
 
 void ChatPanel::markLastSendFailed()
@@ -391,10 +397,15 @@ QWidget *ChatPanel::makeImagePlaceholder(const ChatMessage &message, const QStri
     card->setToolTip(QStringLiteral("点击加载图片"));
     card->onClick = [this, message] {
         // 有消息 ID 时请求下载（手动重试，允许重试失败项），否则尝试打开本地文件。
-        if (message.id.isEmpty())
+        // 与自动请求保持一致：GIF 要原图，普通图片/视频要缩略图。
+        if (message.id.isEmpty()) {
             openAttachment(message);
-        else
-            emit attachmentRetryRequested(message.id, false, message.kind);
+        } else {
+            const bool thumbnail = message.kind == QLatin1String("video")
+                                   || (message.kind == QLatin1String("image")
+                                       && !message.isGif);
+            emit attachmentRetryRequested(message.id, thumbnail, message.kind);
+        }
     };
 
     auto *layout = new QHBoxLayout(card);
@@ -433,26 +444,24 @@ QWidget *ChatPanel::makeImageContent(const ChatMessage &message)
     if (hasFile && !UiHelper::isInsideAppData(message.localPath))
         return makeImagePlaceholder(message, QStringLiteral("点击查看"));
 
-    // 收到的图片：先显示占位卡片，等附件下载成功的回调到达后再展示缩略图/原图。
-    const bool waitingForDownload = !message.outgoing
-                                    && (!hasFile || message.localIsThumbnail)
-                                    && !m_failedDownloads.contains(message.id)
-                                    && !m_completedDownloads.contains(message.id);
-    if (waitingForDownload) {
+    // 收到的图片：缩略图由 SDK 自动下载，本地有文件（缩略图或原图）就直接展示；
+    // 还没有任何本地文件时显示占位卡片，等自动下载的缩略图落盘后刷新展示。
+    if (!message.outgoing && !hasFile) {
         const QString subtitle = message.id.isEmpty()
                                      ? QStringLiteral("暂无图片")
-                                     : (m_originalsRequested.contains(message.id)
-                                            ? QStringLiteral("下载中…")
-                                            : QStringLiteral("点击加载"));
+                                     : (m_failedDownloads.contains(message.id)
+                                            ? QStringLiteral("点击重试")
+                                            : QStringLiteral("下载中…"));
         return makeImagePlaceholder(message, subtitle);
     }
 
     QPixmap pixmap;
     if (hasFile) {
-        // 先用 QMovie 探测：GIF/动态 WebP 等动画格式会返回有效对象，
-        // 静态图片（PNG/JPG）返回无效，交给下面的静态渲染。
-        // 这样不依赖 is_gif 标记或文件扩展名，收到的 GIF 只要原始文件
-        // 下载完成就能直接播放动画。
+        // Qt 按文件头（magic bytes）自动探测图片格式，与后缀名无关，
+        // SDK 下载的「<uuid>?size=small」这类无后缀文件可以直接读。
+        // 先用 QMovie 探测：GIF 等动画格式会返回有效对象，静态图片
+        // （PNG/JPG）返回无效，交给下面的静态渲染。这样不依赖 is_gif
+        // 标记或文件扩展名，收到的 GIF 只要原始文件下载完成就能播放动画。
         auto *movie = new QMovie(message.localPath);
         if (movie->isValid()) {
             QImageReader sizeReader(message.localPath);
@@ -659,13 +668,30 @@ void ChatPanel::appendTimeSeparatorIfNeeded(qint64 timestampMs)
 
 void ChatPanel::openAttachment(const ChatMessage &message)
 {
-    // 已有本地文件：用系统默认程序打开（图片/视频/语音/文件）。
-    if (!message.localPath.isEmpty() && QFileInfo::exists(message.localPath)) {
+    const bool hasFile = hasUsableLocalFile(message.localPath);
+
+    // 图片：点击时判断本地是否已有原图。有原图直接打开；
+    // 只有缩略图或没有文件时，先下载原图（下载完成刷新后再次点击即可打开）。
+    if (message.kind == QLatin1String("image")) {
+        if (hasFile && !message.localIsThumbnail) {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(message.localPath));
+            return;
+        }
+        qInfo("[attachment] 点击时本地无原图，请求下载 id=%s localPath=%s",
+              qUtf8Printable(message.id),
+              qUtf8Printable(message.localPath.isEmpty()
+                                 ? QStringLiteral("(空)")
+                                 : message.localPath));
+        emit attachmentRetryRequested(message.id, /*thumbnail=*/false, message.kind);
+        return;
+    }
+
+    // 其他附件：已有本地文件就用系统默认程序打开（视频/语音/文件）。
+    if (hasFile) {
         QDesktopServices::openUrl(QUrl::fromLocalFile(message.localPath));
         return;
     }
     // 没有本地文件：请外部重新发起下载（用户手动点击允许重试）。
-    // 视频只需缩略图，图片先要原图（失败后由上层降级下缩略图）。
     const bool thumbnail = message.kind == QLatin1String("video");
     emit attachmentRetryRequested(message.id, thumbnail, message.kind);
 }

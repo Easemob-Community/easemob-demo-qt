@@ -163,14 +163,24 @@ static ChatMessage toChatMessage(const emclient::Message &message)
                                  || displayName.endsWith(QLatin1String(".gif"),
                                                          Qt::CaseInsensitive);
                 result.isGif = gif;
-                // 原图优先；只有缩略图时先显示缩略图，并标记出来供界面
-                // 继续请求原图下载（GIF 动图必须拿到原始文件）。
-                if (!body.file.local_path.empty()) {
+                // 取路径策略：
+                // - 发送的消息：直接展示本地原图（发送时文件就在本机）；
+                // - 接收的消息：优先展示缩略图（列表加载快、省流量）；
+                // - GIF 例外：缩略图是静态图，必须拿到原图才能播放动画，
+                //   因此 GIF 始终原图优先。
+                const auto pickOriginal = [&] {
                     result.localPath = toQt(body.file.local_path);
                     result.localIsThumbnail = false;
-                } else if (!body.thumbnail.local_path.empty()) {
+                };
+                const auto pickThumbnail = [&] {
                     result.localPath = toQt(body.thumbnail.local_path);
                     result.localIsThumbnail = true;
+                };
+                if (!body.file.local_path.empty()
+                    && (result.outgoing || gif || body.thumbnail.local_path.empty())) {
+                    pickOriginal();
+                } else if (!body.thumbnail.local_path.empty()) {
+                    pickThumbnail();
                 } else {
                     result.localPath.clear();
                     result.localIsThumbnail = false;
@@ -262,8 +272,12 @@ public:
 
     void on_messages_received(const std::vector<emclient::Message> &messages) override
     {
-        for (const auto &message : messages)
+        for (const auto &message : messages) {
+            // 输出收到的消息 ID，便于和附件下载日志对照排查。
+            qInfo("[message] 收到消息 id=%s from=%s",
+                  message.id.c_str(), message.from.c_str());
             emit m_owner->messageReceived(toChatMessage(message));
+        }
     }
 
     void on_commands_received(const std::vector<emclient::Message> &messages) override
@@ -363,11 +377,6 @@ void EmClientManager::initialize(const QString &appKey, const QString &dataDir,
     config.device_id = toSdk(deviceId);
     config.enable_console_log = true;
     config.log_level = emclient::LogLevel::debug;
-    // 关闭 Core 的缩略图自动下载：收图后统一由界面按需下载（图片下原图、
-    // 视频下缩略图）。否则 Core 的自动任务与我们的 download_message_attachment
-    // 会冲突，回调报 busy（Message already has a pending operation）。
-    config.auto_download_thumbnail = false;
-
     emclient::Client::instance().initialize(std::move(config), [this](emclient::Error error) {
         m_initialized = !error;
         emit initialized(formatError(error));
@@ -602,13 +611,19 @@ void EmClientManager::downloadAttachment(const QString &messageId, bool thumbnai
         // 进度回调传一个真实函数而不是空 std::function：避免包装层无条件
         // 调用空回调导致任务中断、完成回调永远不返回。
         [](int) {},
-        [this, messageId](emclient::Error error, emclient::Message) {
+        [this, messageId](emclient::Error error, emclient::Message message) {
             if (error) {
                 qWarning("[attachment] 下载失败 id=%s: code=%d core=%d %s",
                          qUtf8Printable(messageId), static_cast<int>(error.code),
                          error.native_code, error.message.c_str());
             } else {
-                qInfo("[attachment] 下载完成 id=%s", qUtf8Printable(messageId));
+                // 下载成功后输出附件落盘的本地路径，便于确认文件实际保存位置。
+                const ChatMessage converted = toChatMessage(message);
+                qInfo("[attachment] 下载完成 id=%s localPath=%s",
+                      qUtf8Printable(messageId),
+                      qUtf8Printable(converted.localPath.isEmpty()
+                                         ? QStringLiteral("(空)")
+                                         : converted.localPath));
             }
             emit attachmentDownloaded(messageId, formatError(error));
         });

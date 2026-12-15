@@ -88,8 +88,8 @@ Qt 6 Widgets 桌面应用，集成环信 EMClient Desktop C++ SDK（macOS arm64�
 `lib/cmake/EMClient`）。查找顺序：
 
 1. `-DEMCLIENT_SDK_ROOT=<path>` 或同名环境变量；
-2. `<项目>/third_party/emclient`（把 SDK 拷到项目里时使用）；
-3. 本机默认路径 `/Users/xiaofeng/Downloads/EMClient-Desktop-SDK-2026-11-26/sdk/macos-arm64`。
+2. 项目内置 SDK：`/Users/xiaofeng/Desktop/Project/qt/easemob-demo-qt/sdk/macos-arm64`（默认）；
+3. 旧位置 `<项目>/third_party/emclient`（兼容保留）。
 
 换成其他机器/其他 SDK 包时用前两种方式覆盖即可。
 

@@ -42,7 +42,7 @@ public:
     // 对方正在输入提示。
     void setTypingVisible(bool visible);
 
-    // 附件下载结果（图片）：成功后再展示缩略图/原图；失败则允许回退显示缩略图。
+    // 附件下载结果：失败时占位卡片显示「点击重试」，成功后清除失败标记。
     void onAttachmentDownloadFinished(const QString &messageId, bool ok);
 
     // 标记最后一条自己发送的消息为「发送失败」。
@@ -85,9 +85,8 @@ private:
     QString m_conversationId;
     int m_chatType = 0;
     qint64 m_lastMessageTimestamp = 0;
-    QSet<QString> m_originalsRequested; // 已请求过原图的图片消息（避免反复请求）
-    QSet<QString> m_failedDownloads;    // 下载失败的图片消息（允许回退显示缩略图）
-    QSet<QString> m_completedDownloads; // 已成功下载过的图片消息（允许展示缩略图）
+    QSet<QString> m_originalsRequested; // 已记录过「本地文件不存在」日志的附件消息（避免刷屏）
+    QSet<QString> m_failedDownloads;    // 下载失败的附件消息（占位卡片显示「点击重试」）
 
     QStackedWidget *m_stack = nullptr;
     QLabel *m_titleLabel = nullptr;

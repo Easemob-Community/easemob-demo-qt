@@ -22,17 +22,17 @@ qt_standard_project_setup()
 #
 # 解析顺序：
 #   1. 命令行传入 -DEMCLIENT_SDK_ROOT=<路径>，或在环境中导出 EMCLIENT_SDK_ROOT。
-#   2. <项目>/third_party/emclient（如果愿意可把 SDK 放到这里）。
-#   3. 下面的路径（开发者机器默认值）。
+#   2. <项目>/sdk/macos-arm64（项目内置 SDK，默认使用）。
+#   3. <项目>/third_party/emclient（旧位置，兼容保留）。
 # ---------------------------------------------------------------------------
 if(NOT EMCLIENT_SDK_ROOT AND DEFINED ENV{EMCLIENT_SDK_ROOT})
     set(EMCLIENT_SDK_ROOT "$ENV{EMCLIENT_SDK_ROOT}")
 endif()
 if(NOT EMCLIENT_SDK_ROOT)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/emclient/lib/cmake/EMClient/EMClientConfig.cmake")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/sdk/macos-arm64/lib/cmake/EMClient/EMClientConfig.cmake")
+        set(EMCLIENT_SDK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/sdk/macos-arm64")
+    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/emclient/lib/cmake/EMClient/EMClientConfig.cmake")
         set(EMCLIENT_SDK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/emclient")
-    else()
-        set(EMCLIENT_SDK_ROOT "/Users/xiaofeng/Downloads/EMClient-Desktop-SDK-2026-11-26/sdk/macos-arm64")
     endif()
 endif()
 set(EMCLIENT_SDK_ROOT "${EMCLIENT_SDK_ROOT}" CACHE PATH "EMClient Desktop C++ SDK install root")
