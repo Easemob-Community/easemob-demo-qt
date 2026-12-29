@@ -380,15 +380,18 @@ QWidget *LoginWindow::buildTermsRow()
     return row;
 }
 
-void LoginWindow::loadSavedAppKey()
+QString LoginWindow::savedAppKey()
 {
-    // 优先级：本地保存的 App Key > EMCLIENT_APP_KEY 环境变量 > 内置演示 key。
+    // 优先级：本地保存的 App Key > EMCLIENT_APP_KEY 环境变量 > 空。
     QString appKey = QSettings().value(QLatin1String(kAppKeySetting)).toString();
     if (appKey.isEmpty())
         appKey = qEnvironmentVariable("EMCLIENT_APP_KEY");
-    if (appKey.isEmpty())
-        appKey = QStringLiteral("");
-    m_appKeyEdit->setText(appKey);
+    return appKey;
+}
+
+void LoginWindow::loadSavedAppKey()
+{
+    m_appKeyEdit->setText(savedAppKey());
 }
 
 void LoginWindow::prepareForRelogin()
@@ -418,6 +421,11 @@ void LoginWindow::showLoginError(const QString &text)
 {
     m_loginError->setText(text);
     m_loginError->show();
+}
+
+void LoginWindow::showStartupError(const QString &text)
+{
+    showLoginError(text);
 }
 
 void LoginWindow::submitLogin()

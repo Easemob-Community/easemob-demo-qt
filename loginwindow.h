@@ -23,9 +23,16 @@ class LoginWindow : public QWidget
 public:
     explicit LoginWindow(EmClientManager *client, QWidget *parent = nullptr);
 
+    // 本地保存的 App Key（供应用启动时决定是否直接初始化 SDK 并尝试自动登录）。
+    // 优先级：QSettings > EMCLIENT_APP_KEY 环境变量 > 空。
+    static QString savedAppKey();
+
     // 为重登录重置页面（退出登录后调用）：解锁表单、清空密码并重新加载
     // 持久化的 App Key。
     void prepareForRelogin();
+
+    // 显示启动阶段的错误信息（SDK 初始化失败等），红字提示在表单下方。
+    void showStartupError(const QString &text);
 
 signals:
     void loginSucceeded(const QString &username);

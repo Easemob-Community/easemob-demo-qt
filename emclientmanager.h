@@ -72,8 +72,11 @@ public:
     bool isInitialized() const { return m_initialized; }
     bool isLoggedIn() const { return m_loggedIn; }
 
-    // 仅做本地 SDK 初始化，不进行网络登录。dataDir 必须可写且每个账号
-    // 独立；deviceId 可以为空（SDK 会自动生成并保存一个）。
+    // 仅做本地 SDK 初始化，不进行显式登录。Config::auto_login 默认开启：
+    // SDK 会用上次登录持久化在 dataDir 中的凭据，在初始化期间自动登录，
+    // 结果通过 initialized / autoLoginFinished 返回。
+    // dataDir 必须可写且在多次启动之间保持稳定（自动登录凭据保存在其中），
+    // 直接使用 dataRoot() 即可，不要再按账号分子目录。
     void initialize(const QString &appKey, const QString &dataDir, const QString &deviceId = QString());
 
     // 密码登录；useToken 为 true 时使用 Token 登录。
@@ -84,7 +87,7 @@ public:
     // 在它下面使用独立的子目录。
     static QString dataRoot();
 
-    // 登录页流程：先确保 SDK 已初始化（数据目录取自 dataRoot() + 用户名），
+    // 登录页流程：先确保 SDK 已初始化（数据目录固定为 dataRoot()），
     // 再执行对应操作。结果通过 loginFinished / accountCreated 信号返回。
     void loginWithPassword(const QString &appKey, const QString &username, const QString &password);
     void createAccount(const QString &appKey, const QString &username, const QString &password);
@@ -142,6 +145,9 @@ public:
 signals:
     // 成功时 error 为空。
     void initialized(const QString &error);
+    // SDK 初始化期间自动登录（Config::auto_login）的结果；
+    // 仅当上次登录的凭据仍有效时 ok 为 true。
+    void autoLoginFinished(bool ok, const QString &error);
     void loginFinished(bool ok, const QString &error);
     void logoutFinished(const QString &error);
     void accountCreated(bool ok, const QString &error);
@@ -184,8 +190,8 @@ private:
     void fetchServerContacts();
 
     // 按需初始化 SDK，然后调用 next(error)；SDK 就绪时 error 为空。
-    // 数据目录取 dataRoot()/<userKey>。
-    void ensureInitialized(const QString &appKey, const QString &userKey,
+    // 数据目录固定为 dataRoot()（见 initialize 的说明）。
+    void ensureInitialized(const QString &appKey,
                            std::function<void(const QString &error)> next);
 
     // 服务器会话分页最多拉取的页数（每页 20 条），避免异常情况下无限翻页。

@@ -270,6 +270,13 @@ public:
         emit m_owner->sessionEnded(formatError(error));
     }
 
+    // SDK 在 initialize 期间用上次持久化的凭据自动登录，完成后回调这里。
+    void on_auto_login_completed(const emclient::Error &error) override
+    {
+        m_owner->m_loggedIn = !error;
+        emit m_owner->autoLoginFinished(!error, formatError(error));
+    }
+
     void on_messages_received(const std::vector<emclient::Message> &messages) override
     {
         for (const auto &message : messages) {
@@ -377,6 +384,9 @@ void EmClientManager::initialize(const QString &appKey, const QString &dataDir,
     config.device_id = toSdk(deviceId);
     config.enable_console_log = true;
     config.log_level = emclient::LogLevel::debug;
+    // 自动登录：初始化期间用上次登录持久化在数据目录里的凭据直接登录，
+    // 成功后无需再经过登录页（结果见 on_auto_login_completed）。
+    config.auto_login = true;
     emclient::Client::instance().initialize(std::move(config), [this](emclient::Error error) {
         m_initialized = !error;
         emit initialized(formatError(error));
@@ -635,40 +645,53 @@ QString EmClientManager::dataRoot()
         emclient::default_data_directory("com.easemob.qt.easemob-demo-qt"));
 }
 
-void EmClientManager::ensureInitialized(const QString &appKey, const QString &userKey,
+void EmClientManager::ensureInitialized(const QString &appKey,
                                         std::function<void(const QString &)> next)
 {
-    if (m_initialized) {
+    const auto verifyAppKey = [this, appKey](const QString &error) -> QString {
         // SDK 客户端是进程级单例，且 close() 不可逆，因此初始化后 App Key
         // 即被固定；更换 App Key 需要重启应用。
-        if (!m_initializedAppKey.isEmpty() && m_initializedAppKey != appKey) {
-            next(QStringLiteral("App Key 已绑定为 %1，更换 App Key 请重启应用")
-                     .arg(m_initializedAppKey));
+        if (error.isEmpty() && !m_initializedAppKey.isEmpty()
+            && m_initializedAppKey != appKey)
+            return QStringLiteral("App Key 已绑定为 %1，更换 App Key 请重启应用")
+                .arg(m_initializedAppKey);
+        return error;
+    };
+
+    if (m_initialized) {
+        next(verifyAppKey(QString()));
+        return;
+    }
+
+    if (!m_initializeCalled) {
+        const QString root = dataRoot();
+        if (root.isEmpty()) {
+            next(QStringLiteral("无法获取应用数据目录"));
             return;
         }
-        next(QString());
-        return;
+        // 数据目录固定为应用级目录：SDK 把自动登录凭据持久化在这里，
+        // 且 close() 后不能再重新初始化，按账号分目录会让换账号后的
+        // 下一次启动丢失自动登录凭据。
+        initialize(appKey, root);
     }
-    const QString root = dataRoot();
-    if (root.isEmpty()) {
-        next(QStringLiteral("无法获取应用数据目录"));
-        return;
-    }
-    initialize(appKey, root + QLatin1Char('/') + userKey);
 
-    // 将后续操作串接到一次性的 initialized 结果上。
+    // 将后续操作串接到一次性的 initialized 结果上。启动时的初始化可能仍在
+    // 进行中（m_initializeCalled 但尚未 initialized），此时不再重复调用
+    // initialize，只等待同一个结果。
     auto conn = std::make_shared<QMetaObject::Connection>();
     *conn = connect(this, &EmClientManager::initialized, this,
-                    [conn, next = std::move(next)](const QString &error) mutable {
+                    [conn, verifyAppKey, next = std::move(next)](const QString &error) mutable {
                         QObject::disconnect(*conn);
-                        next(error);
+                        next(verifyAppKey(error));
                     });
 }
 
 void EmClientManager::loginWithPassword(const QString &appKey, const QString &username,
                                         const QString &password)
 {
-    ensureInitialized(appKey, username, [this, username, password](const QString &error) {
+    // 正常路径下 SDK 已在应用启动时初始化（并可能已自动登录）；
+    // 这里只在首次运行（本地无 App Key、未做启动初始化）时按需补初始化。
+    ensureInitialized(appKey, [this, username, password](const QString &error) {
         if (!error.isEmpty()) {
             emit loginFinished(false, error);
             return;
@@ -680,7 +703,7 @@ void EmClientManager::loginWithPassword(const QString &appKey, const QString &us
 void EmClientManager::createAccount(const QString &appKey, const QString &username,
                                     const QString &password)
 {
-    ensureInitialized(appKey, username, [this, username, password](const QString &error) {
+    ensureInitialized(appKey, [this, username, password](const QString &error) {
         if (!error.isEmpty()) {
             emit accountCreated(false, error);
             return;

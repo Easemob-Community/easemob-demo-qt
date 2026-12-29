@@ -26,17 +26,45 @@ int main(int argc, char *argv[])
 
     LoginWindow loginWindow(&client);
     MainWindow *mainWindow = nullptr;
+    // 进入主界面（登录成功或启动时自动登录成功时调用）。
+    auto showMainWindow = [&]() {
+        if (mainWindow)
+            return;
+        mainWindow = new MainWindow(&client);
+        mainWindow->setAttribute(Qt::WA_DeleteOnClose);
+        QObject::connect(mainWindow, &QObject::destroyed, &a,
+                         [&] { mainWindow = nullptr; });
+        mainWindow->show();
+        loginWindow.hide();
+    };
     QObject::connect(&loginWindow, &LoginWindow::loginSucceeded, &a,
-                     [&](const QString &) {
-                         if (mainWindow)
-                             return;
-                         mainWindow = new MainWindow(&client);
-                         mainWindow->setAttribute(Qt::WA_DeleteOnClose);
-                         QObject::connect(mainWindow, &QObject::destroyed, &a,
-                                          [&] { mainWindow = nullptr; });
-                         mainWindow->show();
-                         loginWindow.hide();
-                     });
+                     [&](const QString &) { showMainWindow(); });
+
+    // SDK 的自动登录（Config::auto_login）发生在 initialize 期间，因此初始化
+    // 必须放在应用启动入口，而不是等登录页提交之后：本地存有 App Key 时立即
+    // 初始化，SDK 会用上次登录持久化在数据目录里的凭据自动登录。
+    if (const QString appKey = LoginWindow::savedAppKey(); !appKey.isEmpty()) {
+        // 初始化本身失败（如数据目录不可写）：留在登录页并提示；之后手动登录
+        // 会再次走按需初始化（SDK 允许失败后重试）。
+        QObject::connect(&client, &EmClientManager::initialized, &a,
+                         [&loginWindow](const QString &error) {
+                             if (!error.isEmpty())
+                                 loginWindow.showStartupError(
+                                     QStringLiteral("SDK 初始化失败：%1").arg(error));
+                         });
+        // 自动登录成功：跳过登录页直接进入主界面；失败（没有持久化凭据或凭据
+        // 已过期）属于正常路径，安静地留在登录页等待手动登录。
+        QObject::connect(&client, &EmClientManager::autoLoginFinished, &a,
+                         [&](bool ok, const QString &error) {
+                             if (ok) {
+                                 showMainWindow();
+                             } else {
+                                 qWarning("[autologin] 自动登录失败: %s",
+                                          qUtf8Printable(error));
+                             }
+                         });
+        client.initialize(appKey, EmClientManager::dataRoot());
+    }
 
     // 退出登录后回到登录页；持久化的 App Key 会再次显示在那里
     // （LoginWindow::prepareForRelogin）。
@@ -53,10 +81,12 @@ int main(int argc, char *argv[])
 
     loginWindow.show();
 
-    // 调试钩子：EM_SHOT=<路径> 会把登录窗口渲染成 PNG 后退出。
+    // 调试钩子：EM_SHOT=<路径> 会把登录窗口渲染成 PNG 后退出
+    // （自动登录成功进入主界面后登录页不可见，此时跳过截图）。
     if (const QString shot = qEnvironmentVariable("EM_SHOT"); !shot.isEmpty()) {
         QTimer::singleShot(600, &a, [&loginWindow, shot] {
-            loginWindow.grab().save(shot, "PNG");
+            if (loginWindow.isVisible())
+                loginWindow.grab().save(shot, "PNG");
             QApplication::quit();
         });
     }
