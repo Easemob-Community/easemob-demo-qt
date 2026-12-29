@@ -12,6 +12,8 @@ Qt 6 Widgets 桌面应用，集成环信 EMClient Desktop C++ SDK（macOS arm64�
   **App Key 由客户输入并持久化到本地**（QSettings，macOS 为
   `~/Library/Preferences/com.easemob.easemob-demo-qt.plist`，启动时打印该路径），
   下次启动或退出登录回到登录页时自动回显；后续登录均使用本地保存的 App Key。
+  读取优先级：QSettings > `EMCLIENT_APP_KEY` 环境变量 > 空。登录失败或
+  SDK 初始化失败时，表单下方以红字展示具体错误原因。
 - **主页面**（[mainwindow.cpp](mainwindow.cpp)）：按 Web 版实际截图还原的 PC 布局——左侧 60px
   图标导航栏（头像+在线点、消息、通讯录、设置占位、退出登录），右侧灰底上并排「会话列表」
   与「聊天」两张白色圆角卡片。
@@ -39,7 +41,7 @@ Qt 6 Widgets 桌面应用，集成环信 EMClient Desktop C++ SDK（macOS arm64�
 | 文件 | 作用 |
 | --- | --- |
 | [CMakeLists.txt](CMakeLists.txt) | Qt + SDK 的构建配置，SDK 私有库打包进 .app |
-| [emclientmanager.h](emclientmanager.h) / [emclientmanager.cpp](emclientmanager.cpp) | SDK 的 Qt 封装：在 GUI 线程派发回调；会话/好友/消息/附件/撤回接口 |
+| [emclientmanager.h](emclientmanager.h) / [emclientmanager.cpp](emclientmanager.cpp) | SDK 的 Qt 封装：在 GUI 线程派发回调；初始化/自动登录/会话/好友/消息/附件/撤回接口 |
 | [loginwindow.h](loginwindow.h) / [loginwindow.cpp](loginwindow.cpp) | 登录页（仿 Web 版样式），App Key 本地持久化 |
 | [mainwindow.h](mainwindow.h) / [mainwindow.cpp](mainwindow.cpp) | 主窗口外壳：导航栏、页面栈，以及面板与 SDK 之间的协调 |
 | [conversationpanel.h](conversationpanel.h) / [conversationpanel.cpp](conversationpanel.cpp) | 会话列表：筛选 chip、搜索、会话行与未读红点 |
@@ -63,13 +65,29 @@ Qt 6 Widgets 桌面应用，集成环信 EMClient Desktop C++ SDK（macOS arm64�
 
 ## 页面流转
 
-`main.cpp` 启动 `LoginWindow`；登录成功后创建并显示 `MainWindow`，隐藏登录页；
-退出登录关闭 `MainWindow` 并回到登录页（`prepareForRelogin()` 回显本地保存的 App Key）。
-`EmClientManager` 为两者共享：登录页调用 `loginWithPassword()` 时会先用
-`~/Library/Application Support/com.easemob.qt.easemob-demo-qt/<用户名>` 作为数据目录
-自动完成 SDK 初始化（设备 ID 留空，由 SDK 生成保存），再执行登录。
+`main.cpp` 启动 `LoginWindow`。**自动登录（`Config::auto_login`）发生在 SDK 初始化期间**，
+因此初始化必须放在应用启动入口，而不是等登录页提交之后：本地存有 App Key 时
+（`LoginWindow::savedAppKey()` 非空）立即调用 `initialize()`，SDK 会用上次登录
+持久化在数据目录里的凭据自动登录——
+
+- `autoLoginFinished(ok=true)`：跳过登录页，直接创建并显示 `MainWindow`；
+- `autoLoginFinished(ok=false)`：没有持久化凭据或凭据已过期，属正常路径，
+  安静地留在登录页等待手动登录；
+- `initialized` 返回错误（如数据目录不可写）：留在登录页并通过
+  `showStartupError()` 红字提示；之后手动登录会再次走按需初始化（SDK 允许失败后重试）。
+
+手动登录时 `loginWithPassword()` 内部经 `ensureInitialized()` 完成按需初始化
+（若启动时的初始化仍在进行中，则只等待同一个结果，不会重复初始化）。
+数据目录固定为应用级目录 `~/Library/Application Support/com.easemob.qt.easemob-demo-qt`
+（`EmClientManager::dataRoot()`），**不再按账号分子目录**：SDK 把自动登录凭据持久化在
+这里，且 `close()` 后不能再重新初始化，按账号分目录会让换账号后的下一次启动丢失
+自动登录凭据。设备 ID 留空，由 SDK 生成保存。
+
 注意：SDK 的 `Client` 是进程内单例且 `close()` 不可逆，因此 App Key 在首次初始化后
 即被绑定，更换 App Key 需要重启应用（界面会给出提示）。
+
+退出登录关闭 `MainWindow` 并回到登录页（`prepareForRelogin()` 解锁表单、清空密码并
+回显本地保存的 App Key）。
 
 主页面的数据流：`fetchConversations()` / `fetchContacts()` 都是**本地优先**——先查本地
 数据库（`get_conversations` / `get_all_contacts`），本地为空时才请求服务器
@@ -80,7 +98,8 @@ Qt 6 Widgets 桌面应用，集成环信 EMClient Desktop C++ SDK（macOS arm64�
 结果统一由 `messageSent` 回传（成功仅表示 Core 发送完成，不代表对方已收到）；
 撤回走 `recallMessage`，结果由 `recalled` 回传。
 
-调试截图：`EM_SHOT=/tmp/shot.png ./easemob-demo-qt` 会把登录页渲染保存为 PNG 后退出。
+调试截图：`EM_SHOT=/tmp/shot.png ./easemob-demo-qt` 会把登录页渲染保存为 PNG 后退出
+（自动登录成功进入主界面后登录页不可见，此时跳过截图）。
 
 ## SDK 位置
 
@@ -88,7 +107,7 @@ Qt 6 Widgets 桌面应用，集成环信 EMClient Desktop C++ SDK（macOS arm64�
 `lib/cmake/EMClient`）。查找顺序：
 
 1. `-DEMCLIENT_SDK_ROOT=<path>` 或同名环境变量；
-2. 项目内置 SDK：`/Users/xiaofeng/Desktop/Project/qt/easemob-demo-qt/sdk/macos-arm64`（默认）；
+2. 项目内置 SDK：`<项目>/sdk/macos-arm64`（默认）；
 3. 旧位置 `<项目>/third_party/emclient`（兼容保留）。
 
 换成其他机器/其他 SDK 包时用前两种方式覆盖即可。
@@ -105,10 +124,11 @@ open build/easemob-demo-qt.app
 
 也可以直接用 Qt Creator 打开 `CMakeLists.txt`（Kit 选择 Qt 6.12.1 macOS）。
 
-启动后直接进入登录页：在第一个输入框填写自己的 App Key（形如 `yourorg#yourapp`，
-也可用环境变量 `EMCLIENT_APP_KEY` 预填），再输入用户名密码登录。App Key 会在点击登录时
-保存到本地设置文件，下次启动或退出登录后自动回显；数据目录按用户名自动派生，
-设备 ID 留空由 SDK 生成保存。
+启动时若本地存有上次登录的凭据且仍有效，会自动登录并直接进入主界面；否则会停在
+登录页：在第一个输入框填写自己的 App Key（形如 `yourorg#yourapp`，也可用环境变量
+`EMCLIENT_APP_KEY` 预填），再输入用户名密码登录。App Key 会在点击登录时保存到本地
+设置文件，下次启动或退出登录后自动回显；数据目录固定为应用级目录（不再按账号分
+子目录），设备 ID 留空由 SDK 生成保存。
 
 ## 编译器的版本限制（重要）
 
@@ -162,6 +182,7 @@ SDK 规定：
 
 | 现象 | 原因/处理 |
 | --- | --- |
+| 启动后仍停在登录页 | 没有持久化凭据或凭据已过期，自动登录的正常失败路径，手动登录即可 |
 | `EMClient SDK requires AppleClang ...` | SDK 包与本地工具链不一致，已由上面的 CMake 代码放行 |
 | `client in use` | 同一数据目录被另一个进程占用，换一个目录 |
 | 登录后立刻发送返回 `not_logged_in` | 等登录完成回调成功后再发送 |
